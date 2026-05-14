@@ -11,6 +11,87 @@ import warnings
 import datetime
 warnings.filterwarnings('ignore')
 
+# ── HuggingFace mirror + SSL workaround ──────────────────────────────────────
+os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+os.environ.setdefault("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1")
+os.environ.setdefault("HUGGINGFACE_HUB_VERBOSITY", "warning")
+
+import urllib3
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+import requests as _requests
+from urllib.parse import urlparse as _urlparse
+_HF_HOSTS = frozenset({"huggingface.co","hf-mirror.com","xethub.hf.co",
+                        "cas-bridge.xethub.hf.co","cdn-lfs.huggingface.co"})
+_orig_send = _requests.Session.send
+def _send_no_verify(self, request, **kwargs):
+    host = _urlparse(request.url).hostname or ""
+    if any(host == h or host.endswith("." + h) for h in _HF_HOSTS):
+        kwargs["verify"] = False
+    return _orig_send(self, request, **kwargs)
+_requests.Session.send = _send_no_verify
+
+# ── AKShare / BaoStock helpers ────────────────────────────────────────────────
+def _normalise_df(df):
+    rename = {"日期":"timestamps","date":"timestamps","开盘":"open","最高":"high",
+               "最低":"low","收盘":"close","成交量":"volume","成交额":"amount"}
+    df = df.rename(columns={k:v for k,v in rename.items() if k in df.columns})
+    df["timestamps"] = pd.to_datetime(df["timestamps"])
+    df = df.sort_values("timestamps").reset_index(drop=True)
+    for col in ("volume","amount"):
+        if col not in df.columns:
+            df[col] = 0.0
+    return df
+
+def _fetch_via_akshare(code, start, end):
+    import time, akshare as ak
+    for attempt in range(1, 4):
+        try:
+            raw = ak.stock_zh_a_hist(symbol=code, period="daily",
+                                      start_date=start, end_date=end, adjust="qfq")
+            if raw is not None and not raw.empty:
+                return _normalise_df(raw)
+            raise ValueError("empty")
+        except Exception as e:
+            print(f"[AKShare] attempt {attempt} failed: {e}")
+            if attempt < 3:
+                time.sleep(3 * attempt)
+    raise RuntimeError("AKShare failed")
+
+def _fetch_via_baostock(code, start, end):
+    import baostock as bs
+    bs_code = f"sh.{code}" if code.startswith(("6","9")) else f"sz.{code}"
+    s = f"{start[:4]}-{start[4:6]}-{start[6:]}"
+    e = f"{end[:4]}-{end[4:6]}-{end[6:]}"
+    bs.login()
+    try:
+        rs = bs.query_history_k_data_plus(bs_code,
+             "date,open,high,low,close,volume,amount",
+             start_date=s, end_date=e, frequency="d", adjustflag="2")
+        rows = []
+        while rs.next():
+            rows.append(rs.get_row_data())
+        if not rows:
+            raise ValueError("BaoStock returned no rows")
+        raw = pd.DataFrame(rows, columns=["date","open","high","low","close","volume","amount"])
+        for c in ("open","high","low","close","volume","amount"):
+            raw[c] = pd.to_numeric(raw[c], errors="coerce")
+        raw = raw.dropna(subset=["open","high","low","close"])
+        raw["volume"] = raw["volume"].fillna(0.0)
+        raw["amount"] = raw["amount"].fillna(0.0)
+        return _normalise_df(raw)
+    finally:
+        bs.logout()
+
+def fetch_stock_data(code, lookback_days=600):
+    start = (datetime.datetime.today()-datetime.timedelta(days=lookback_days)).strftime("%Y%m%d")
+    end   = datetime.datetime.today().strftime("%Y%m%d")
+    try:
+        return _fetch_via_baostock(code, start, end)
+    except Exception as e:
+        print(f"[BaoStock] failed ({e}), trying AKShare ...")
+        return _fetch_via_akshare(code, start, end)
+
 # Add project root directory to path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -28,6 +109,25 @@ CORS(app)
 tokenizer = None
 model = None
 predictor = None
+current_model_key = None
+current_device = None
+
+DEFAULT_MODEL_KEY = 'kronos-base'
+DEFAULT_DEVICE    = 'mps'
+
+def _load_model(model_key, device):
+    global tokenizer, model, predictor, current_model_key, current_device
+    if not MODEL_AVAILABLE:
+        return
+    cfg = AVAILABLE_MODELS[model_key]
+    print(f"[Model] Loading {cfg['name']} on {device} ...")
+    tokenizer  = KronosTokenizer.from_pretrained(cfg['tokenizer_id'])
+    model      = Kronos.from_pretrained(cfg['model_id'])
+    predictor  = KronosPredictor(model, tokenizer, device=device,
+                                 max_context=cfg['context_length'])
+    current_model_key = model_key
+    current_device    = device
+    print(f"[Model] {cfg['name']} ready")
 
 # Available model configurations
 AVAILABLE_MODELS = {
@@ -697,12 +797,157 @@ def get_model_status():
             'message': 'Kronos model library not available, please install related dependencies'
         })
 
+def create_stock_chart(df, pred_df, lookback, stock_code, future_dates):
+    display = min(lookback, 120)
+    historical_df = df.iloc[-display:]
+    hist_x = historical_df['timestamps'].dt.strftime('%Y-%m-%d').tolist()
+    pred_x = [d.strftime('%Y-%m-%d') for d in future_dates[:len(pred_df)]]
+    fig = go.Figure()
+    fig.add_trace(go.Candlestick(
+        x=hist_x,
+        open=historical_df['open'].tolist(), high=historical_df['high'].tolist(),
+        low=historical_df['low'].tolist(),   close=historical_df['close'].tolist(),
+        name='历史数据',
+        increasing_line_color='#EF5350', decreasing_line_color='#26A69A',
+    ))
+    fig.add_trace(go.Candlestick(
+        x=pred_x,
+        open=pred_df['open'].tolist(), high=pred_df['high'].tolist(),
+        low=pred_df['low'].tolist(),   close=pred_df['close'].tolist(),
+        name='Kronos 预测',
+        increasing_line_color='#FF9800', decreasing_line_color='#AB47BC',
+    ))
+    # One tick per month, labelled "Nov 25" style
+    all_dates = hist_x + pred_x
+    tick_vals, tick_text, seen = [], [], set()
+    for d in all_dates:
+        ym = d[:7]
+        if ym not in seen:
+            seen.add(ym)
+            tick_vals.append(d)
+            dt = datetime.datetime.strptime(d, '%Y-%m-%d')
+            tick_text.append(dt.strftime('%b %y'))
+
+    fig.update_layout(
+        title=dict(text=f'{stock_code} · Kronos AI 预测', font=dict(color='#e2e8f0', size=14)),
+        xaxis=dict(title='', gridcolor='#2d3148', linecolor='#2d3148',
+                   rangeslider=dict(visible=False), type='category',
+                   tickmode='array', tickvals=tick_vals, ticktext=tick_text,
+                   tickangle=0),
+        yaxis=dict(title='价格 (CNY)', gridcolor='#2d3148', linecolor='#2d3148'),
+        paper_bgcolor='#1a1d2e', plot_bgcolor='#1a1d2e',
+        font=dict(color='#a0aec0'),
+        margin=dict(l=60, r=40, t=60, b=40),
+        height=520, showlegend=True,
+        legend=dict(orientation='h', yanchor='bottom', y=1.02, xanchor='right', x=1),
+    )
+    return json.dumps(fig, cls=plotly.utils.PlotlyJSONEncoder)
+
+
+@app.route('/api/predict-stock', methods=['POST'])
+def predict_stock():
+    global tokenizer, model, predictor
+    try:
+        data      = request.get_json()
+        stock_code   = data.get('stock_code', '').strip()
+        pred_len     = int(data.get('pred_len', 30))
+        history_days = int(data.get('history_days', 600))
+        temperature  = float(data.get('temperature', 1.0))
+        top_p        = float(data.get('top_p', 0.9))
+        sample_count = int(data.get('sample_count', 1))
+        model_key    = data.get('model_key', 'kronos-small')
+        device       = data.get('device', 'cpu')
+        reload_model = data.get('reload_model', False)
+
+        if not stock_code:
+            return jsonify({'error': '请输入股票代码'}), 400
+        if not MODEL_AVAILABLE:
+            return jsonify({'error': 'Kronos 模型库不可用'}), 400
+        if model_key not in AVAILABLE_MODELS:
+            return jsonify({'error': f'不支持的模型: {model_key}'}), 400
+
+        model_config = AVAILABLE_MODELS[model_key]
+
+        if (predictor is None
+                or model_key != current_model_key
+                or device   != current_device
+                or reload_model):
+            _load_model(model_key, device)
+
+        # Fetch data
+        print(f"[Data] Fetching {stock_code} ...")
+        df = fetch_stock_data(stock_code, lookback_days=history_days)
+        lookback = min(len(df), 400)
+
+        required_cols = ['open','high','low','close']
+        for opt in ('volume','amount'):
+            if opt in df.columns:
+                required_cols.append(opt)
+
+        x_df        = df.iloc[-lookback:][required_cols].reset_index(drop=True)
+        x_timestamp = df.iloc[-lookback:]['timestamps'].reset_index(drop=True)
+
+        # Future trading dates (weekdays only)
+        future_dates = []
+        cur = df['timestamps'].iloc[-1] + datetime.timedelta(days=1)
+        while len(future_dates) < pred_len:
+            if cur.weekday() < 5:
+                future_dates.append(cur)
+            cur += datetime.timedelta(days=1)
+        y_timestamp = pd.Series(future_dates)
+
+        if isinstance(x_timestamp, pd.DatetimeIndex):
+            x_timestamp = pd.Series(x_timestamp, name='timestamps')
+
+        pred_df = predictor.predict(
+            df=x_df, x_timestamp=x_timestamp, y_timestamp=y_timestamp,
+            pred_len=pred_len, T=temperature, top_p=top_p, sample_count=sample_count,
+        )
+
+        chart_json = create_stock_chart(df, pred_df, lookback, stock_code, future_dates)
+
+        prediction_results = []
+        for i, (_, row) in enumerate(pred_df.iterrows()):
+            prediction_results.append({
+                'timestamp': future_dates[i].strftime('%Y-%m-%d'),
+                'open':  round(float(row['open']),  2),
+                'high':  round(float(row['high']),  2),
+                'low':   round(float(row['low']),   2),
+                'close': round(float(row['close']), 2),
+                'volume': int(float(row['volume'])) if 'volume' in row else 0,
+            })
+
+        last_close = float(df['close'].iloc[-1])
+        pred_last  = float(pred_df['close'].iloc[-1])
+        change_pct = (pred_last - last_close) / last_close * 100
+
+        return jsonify({
+            'success': True,
+            'stock_code': stock_code,
+            'model_name': model_config['name'],
+            'data_rows':  len(df),
+            'data_start': df['timestamps'].iloc[0].strftime('%Y-%m-%d'),
+            'data_end':   df['timestamps'].iloc[-1].strftime('%Y-%m-%d'),
+            'last_close': round(last_close, 2),
+            'pred_close': round(pred_last, 2),
+            'pred_high':  round(float(pred_df['high'].max()), 2),
+            'pred_low':   round(float(pred_df['low'].min()),  2),
+            'change_pct': round(change_pct, 2),
+            'chart': chart_json,
+            'prediction_results': prediction_results,
+        })
+    except Exception as e:
+        import traceback; traceback.print_exc()
+        return jsonify({'error': str(e)}), 500
+
+
 if __name__ == '__main__':
     print("Starting Kronos Web UI...")
     print(f"Model availability: {MODEL_AVAILABLE}")
-    if MODEL_AVAILABLE:
-        print("Tip: You can load Kronos model through /api/load-model endpoint")
-    else:
-        print("Tip: Will use simulated data for demonstration")
-    
+    # Load default model at startup.
+    # In debug mode Flask spawns a reloader (parent) + worker child (WERKZEUG_RUN_MAIN=true).
+    # We only want to load the heavy model once, in the actual worker process.
+    in_worker = os.environ.get('WERKZEUG_RUN_MAIN') == 'true'
+    if MODEL_AVAILABLE and (in_worker or not app.debug):
+        _load_model(DEFAULT_MODEL_KEY, DEFAULT_DEVICE)
     app.run(debug=True, host='0.0.0.0', port=7070)

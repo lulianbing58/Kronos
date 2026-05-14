@@ -1,0 +1,66 @@
+## History
+[76 Commits](https://github.com/shiyu-coder/Kronos/commits/master/)
+[examples](https://github.com/shiyu-coder/Kronos/tree/master/examples)
+[examples](https://github.com/shiyu-coder/Kronos/tree/master/examples)
+[figures](https://github.com/shiyu-coder/Kronos/tree/master/figures)
+[figures](https://github.com/shiyu-coder/Kronos/tree/master/figures)
+[finetune](https://github.com/shiyu-coder/Kronos/tree/master/finetune)
+[finetune](https://github.com/shiyu-coder/Kronos/tree/master/finetune)
+[finetune_csv](https://github.com/shiyu-coder/Kronos/tree/master/finetune_csv)
+[finetune_csv](https://github.com/shiyu-coder/Kronos/tree/master/finetune_csv)
+[model](https://github.com/shiyu-coder/Kronos/tree/master/model)
+[model](https://github.com/shiyu-coder/Kronos/tree/master/model)
+[tests](https://github.com/shiyu-coder/Kronos/tree/master/tests)
+[tests](https://github.com/shiyu-coder/Kronos/tree/master/tests)
+[webui](https://github.com/shiyu-coder/Kronos/tree/master/webui)
+[webui](https://github.com/shiyu-coder/Kronos/tree/master/webui)
+[.gitignore](https://github.com/shiyu-coder/Kronos/blob/master/.gitignore)
+[.gitignore](https://github.com/shiyu-coder/Kronos/blob/master/.gitignore)
+[LICENSE](https://github.com/shiyu-coder/Kronos/blob/master/LICENSE)
+[LICENSE](https://github.com/shiyu-coder/Kronos/blob/master/LICENSE)
+[README.md](https://github.com/shiyu-coder/Kronos/blob/master/README.md)
+[README.md](https://github.com/shiyu-coder/Kronos/blob/master/README.md)
+[requirements.txt](https://github.com/shiyu-coder/Kronos/blob/master/requirements.txt)
+[requirements.txt](https://github.com/shiyu-coder/Kronos/blob/master/requirements.txt)
+
+## Repository files navigation
+- README
+- MIT license
+README
+MIT license
+
+## Kronos: A Foundation Model for the Language of Financial Markets
+[Deutsch](https://zdoc.app/de/shiyu-coder/Kronos)
+[Español](https://zdoc.app/es/shiyu-coder/Kronos)
+[Français](https://zdoc.app/fr/shiyu-coder/Kronos)
+[日本語](https://zdoc.app/ja/shiyu-coder/Kronos)
+[한국어](https://zdoc.app/ko/shiyu-coder/Kronos)
+[Português](https://zdoc.app/pt/shiyu-coder/Kronos)
+[Русский](https://zdoc.app/ru/shiyu-coder/Kronos)
+[中文](https://zdoc.app/zh/shiyu-coder/Kronos)
+Kronos is the first open-source foundation model for financial candlesticks (K-lines), trained on data from over 45 global exchanges.
+
+## 📰 News
+- 🚩 [2025.11.10] Kronos has been accpeted by AAAI 2026.
+- 🚩 [2025.08.17] We have released the scripts for fine-tuning! Check them out to adapt Kronos to your own tasks.
+- 🚩 [2025.08.02] Our paper is now available on [arXiv](https://arxiv.org/abs/2508.02739)!
+[arXiv](https://arxiv.org/abs/2508.02739)
+
+## 📜 Introduction
+Kronos is a family of decoder-only foundation models, pre-trained specifically for the "language" of financial markets—K-line sequences. Unlike general-purpose TSFMs, Kronos is designed to handle the unique, high-noise characteristics of financial data. It leverages a novel two-stage framework:
+1. A specialized tokenizer first quantizes continuous, multi-dimensional K-line data (OHLCV) into hierarchical discrete tokens.
+2. A large, autoregressive Transformer is then pre-trained on these tokens, enabling it to serve as a unified model for diverse quantitative tasks.
+
+## ✨ Live Demo
+We have set up a live demo to visualize Kronos's forecasting results. The webpage showcases a forecast for the BTC/USDT trading pair over the next 24 hours.
+👉 [Access the Live Demo Here](https://shiyu-coder.github.io/Kronos-demo/)
+
+## 📦 Model Zoo
+We release a family of pre-trained models with varying capacities to suit different computational and application needs. All models are readily accessible from the Hugging Face Hub.
+[Kronos-Tokenizer-2k](https://huggingface.co/NeoQuasar/Kronos-Tokenizer-2k)
+[NeoQuasar/Kronos-mini](https://huggingface.co/NeoQuasar/Kronos-mini)
+[Kronos-Tokenizer-base](https://huggingface.co/NeoQuasar/Kronos-Tokenizer-base)
+[NeoQuasar/Kronos-small](https://huggingface.co/NeoQuasar/Kronos-small)
+[Kronos-Tokenizer-base](https://huggingface.co/NeoQuasar/Kronos-Tokenizer-base)
+[NeoQuasar/Kronos-base](https://huggingface.co/NeoQuasar/Kronos-base)
+[Kronos-Tokenizer-base](https://huggingface.co/NeoQuasar/Kronos-Tokenizer-base)
